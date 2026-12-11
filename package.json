@@ -1,0 +1,14 @@
+﻿{
+  "name": "dungeons2-cape-redeemer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone Minecraft Dungeons II sign-in + cape code redeemer (MS device-code login -> Xbox/PlayFab -> VEX claim).",
+  "type": "commonjs",
+  "main": "redeem.js",
+  "scripts": {
+    "redeem": "node redeem.js --code ALWAYSFROSTY"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
