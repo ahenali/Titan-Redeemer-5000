@@ -270,28 +270,32 @@ async function main() {
   }
   log('PlayFab login OK. PlayFabId: ' + (pf.PlayFabId || '(unknown)'));
 
-  // Use entitlement token from xbox-tokens.online-fix.me to authorize the claim
+  // Use entitlement token (from captured token file if available, else from xbox-tokens endpoint)
   log('Getting entitlement token...');
-  const entResp = await fetch('https://xbox-tokens.online-fix.me:2053/9P5786PJB9RP', {
-    method: 'GET',
-    headers: {
-      'Accept': '*/*',
-      'CustomDeveloperString': '4c1fb488-8646-57c5-950a-adcd1451b2cc',
-      'Host': 'xbox-tokens.online-fix.me:2053',
-      'ProductIds': '9P5786PJB9RP,9MWC46DG1856,9ND1P202WVVJ,9NL044RH2LJG,9NGBVH72D0TQ',
-    },
-  });
-  if (!entResp.ok) throw new Error('Entitlement token fetch failed: ' + entResp.status);
-  let entText = await entResp.text();
-  // Use the exact token captured from the game's claim request if available.
+  let entToken = null;
   try {
     const f = require('fs');
-    const t = f.readFileSync('C:\Users\ahena\Downloads\game_claim_jwt.txt', 'utf8').trim();
-    if (t) entText = t;
+    const t = f.readFileSync('C:\\Users\\ahena\\Downloads\\game_claim_jwt.txt', 'utf8').trim();
+    if (t) entToken = t;
   } catch {}
-  let entToken = null;
-  try { const j = JSON.parse(entText); entToken = j.token || j.accessToken || j.jwt || null; } catch {}
-  if (!entToken) { entToken = entText.trim(); if (!entToken.startsWith('{') && entToken.split('.').length === 3) entToken = entText.trim(); else throw new Error('Entitlement response has no token: ' + entText.slice(0,200)); }
+  if (!entToken) {
+    const entResp = await fetch('https://xbox-tokens.online-fix.me:2053/9P5786PJB9RP', {
+      method: 'GET',
+      headers: {
+        'Accept': '*/*',
+        'CustomDeveloperString': '4c1fb488-8646-57c5-950a-adcd1451b2cc',
+        'Host': 'xbox-tokens.online-fix.me:2053',
+        'ProductIds': '9P5786PJB9RP,9MWC46DG1856,9ND1P202WVVJ,9NL044RH2LJG,9NGBVH72D0TQ',
+      },
+    });
+    if (!entResp.ok) throw new Error('Entitlement token fetch failed: ' + entResp.status);
+    const entText = await entResp.text();
+    let tok = null;
+    try { const j = JSON.parse(entText); tok = j.token || j.accessToken || j.jwt || null; } catch {}
+    if (!tok) tok = entText.trim();
+    if (!tok || tok.split('.').length !== 3) throw new Error('Entitlement response has no token');
+    entToken = tok;
+  }
   log('Entitlement token OK (length ' + entToken.length + ').');
 
   log('');
