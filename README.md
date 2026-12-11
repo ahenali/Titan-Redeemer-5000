@@ -1,4 +1,4 @@
-# mc-dungeons2-cape-redeemer
+# Titan-Redeemer-5000
 
 Standalone Node.js tool that redeems Minecraft Dungeons II cape codes via Microsoft sign-in, without launching the game.
 
