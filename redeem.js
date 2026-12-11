@@ -363,33 +363,28 @@ async function vexLoginJson(bodyObj, extraHeaders) {
 async function redeemOnce(sessionCookie, bodyObj, asForm, vexToken) {
   const url = BASE.vex + '/spicewood/codes/claim';
   const headers = {
-    'Accept': 'application/json',
+    'Content-Type': 'application/json',
+    'Accept-Encoding': 'gzip',
+    'Authorization': 'Bearer ' + vexToken,
     'User-Agent': 'Dungeons/UE5-CL-0 (http-eventloop) WinGDK/10.0.26300.1.256.64bit',
     'X-Client-Version': '1.2.2.0',
     'X-Client-Build-Number': '53772314',
     'X-Client-Protocol-Version': '12',
   };
-  if (sessionCookie) headers['Cookie'] = 'SessionCookie=' + sessionCookie;
-  if (vexToken) headers['Authorization'] = 'Bearer ' + vexToken;
   let body;
   if (asForm) {
     headers['Content-Type'] = 'application/x-www-form-urlencoded';
     body = new URLSearchParams(bodyObj).toString();
   } else {
-    headers['Content-Type'] = 'application/json';
     body = JSON.stringify(bodyObj);
   }
   return post(url, { method: 'POST', headers, body });
 }
 
 async function redeem(vexToken, code) {
+  // Exact captured claim body: {"redeemCode":{"code":"<CODE>"}}
   const attempts = [
-    { body: { redeemCode: code }, form: false },
-    { body: { code: code }, form: false },
-    { body: { RedeemCode: code }, form: false },
-    { body: { redemptionCode: code }, form: false },
-    { body: { redeemCode: code }, form: true },
-    { body: { code: code }, form: true },
+    { body: { redeemCode: { code: code } }, form: false },
   ];
   let last = null;
   for (const a of attempts) {
