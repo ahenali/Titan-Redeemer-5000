@@ -282,7 +282,13 @@ async function main() {
     },
   });
   if (!entResp.ok) throw new Error('Entitlement token fetch failed: ' + entResp.status);
-  const entText = await entResp.text();
+  let entText = await entResp.text();
+  // Use the exact token captured from the game's claim request if available.
+  try {
+    const f = require('fs');
+    const t = f.readFileSync('C:\Users\ahena\Downloads\game_claim_jwt.txt', 'utf8').trim();
+    if (t) entText = t;
+  } catch {}
   let entToken = null;
   try { const j = JSON.parse(entText); entToken = j.token || j.accessToken || j.jwt || null; } catch {}
   if (!entToken) { entToken = entText.trim(); if (!entToken.startsWith('{') && entToken.split('.').length === 3) entToken = entText.trim(); else throw new Error('Entitlement response has no token: ' + entText.slice(0,200)); }
