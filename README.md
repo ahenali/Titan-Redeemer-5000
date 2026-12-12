@@ -9,7 +9,7 @@ Standalone Windows app that redeems Minecraft Dungeons II cape codes on a Micros
 Download **TitanRedeemer5000.exe** from the [Releases](https://github.com/ahenali/Titan-Redeemer-5000/releases/latest) page.
 
 1. Open `TitanRedeemer5000.exe`.
-2. Enter a cape code (the test code `ALWA-YSFR-OSTY` is pre-filled).
+2. Enter a cape code (the test code `ALWA-YSFR-OSTY` is pre-filled). Hyphens are optional: typing `ALWAYSFROSTY` is formatted to `ALWA-YSFR-OSTY` automatically.
 3. Click **Redeem** and sign in with the Microsoft account in the browser window that opens.
 
 No install required. The sign-in is saved on this PC until you click **Sign out**.

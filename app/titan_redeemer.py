@@ -69,6 +69,15 @@ def clear_cache() -> None:
         pass
 
 
+def format_code(text: str) -> str:
+    import re
+
+    raw = re.sub(r"[^A-Za-z0-9]", "", (text or "")).upper()
+    if not raw:
+        return ""
+    return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+
 # ---- http helpers ------------------------------------------------------------
 
 def _read_body(resp):
@@ -444,7 +453,7 @@ def claim_code(session_token: str | None, cookies: list[str], code: str):
 
 def redeem_flow(code: str, should_stop, status_cb, code_cb, log_cb):
     title_id = DEFAULT_TITLE_ID
-    code = code.strip()
+    code = format_code(code)
     if not code:
         raise RuntimeError("Enter a code to redeem.")
 
@@ -646,6 +655,8 @@ class App(tk.Tk):
             insertbackground="#1C1C1C",
         )
         self.code_entry.pack(fill="x", pady=(6, 0), ipady=8)
+        self.code_entry.bind("<KeyRelease>", self._on_code_typed)
+        self.code_entry.bind("<FocusOut>", self._on_code_typed)
 
         self.signin_box = tk.Frame(inner, bg="#FFFFFF")
         self.signin_box.pack(fill="x", pady=(16, 0))
@@ -668,6 +679,19 @@ class App(tk.Tk):
             font=("Consolas", 18, "bold"),
         )
         self.code_display.pack(anchor="w", pady=(6, 0))
+        self.copy_btn = tk.Button(
+            self.signin_box,
+            text="Copy",
+            command=self._copy_code,
+            bg="#FFFFFF",
+            fg="#1C1C1C",
+            font=("Segoe UI", 9),
+            relief="flat",
+            bd=0,
+            padx=4,
+            pady=2,
+        )
+        self.copy_btn.pack(anchor="w", pady=(4, 0))
         self.link_label = tk.Label(
             self.signin_box,
             text="",
@@ -726,6 +750,30 @@ class App(tk.Tk):
             except Exception:
                 pass
 
+    def _format_code(self, text: str) -> str:
+        return format_code(text)
+
+    def _on_code_typed(self, _event=None):
+        def do():
+            text = self.code_var.get()
+            formatted = self._format_code(text)
+            if formatted and formatted != text:
+                self.code_var.set(formatted)
+                self.code_entry.delete(0, "end")
+                self.code_entry.insert(0, formatted)
+        self.after(0, do)
+
+    def _copy_code(self):
+        code = self.code_display.cget("text")
+        if code:
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(code)
+                self.update()
+                self._status("Code copied to clipboard.")
+            except Exception:
+                pass
+
     def _set_busy(self, busy: bool):
         self._busy = busy
         self.redeem_btn.configure(state=("disabled" if busy else "normal"))
@@ -769,7 +817,7 @@ class App(tk.Tk):
     def _on_redeem(self):
         if self._busy:
             return
-        code = self.code_var.get().strip()
+        code = self._format_code(self.code_var.get().strip())
         if not code:
             self._status("Enter a code first.")
             return
