@@ -1,26 +1,43 @@
-// Standalone Minecraft Dungeons II cape-code redeemer.
-// No game launch required. Uses Microsoft device-code sign-in (browser).
+// Titan-Redeemer-5000 — standalone Minecraft Dungeons II code redeemer.
+// Signs in with a Microsoft account (device-code browser flow), obtains the
+// VEX "spicewood" session token itself, then posts the redeem claim.
 //
-// Flow (reverse-engineered from Dungeons-WinGDK-Shipping.exe strings and
-// the Dungeons2_linux_fix xauth.py reference):
-//   1. MSA device-code login (Microsoft account)
-//   2. Xbox Live user auth (RPS) -> device token -> XSTS tokens
-//   3. PlayFab Client/LoginWithXbox -> EntityToken
-//   4. Fetch entitlement token from xbox-tokens.online-fix.me (product set from the game)
-//   5. POST /spicewood/codes/claim with Authorization: Bearer <entitlement token> + code
+// No game launch, no manual token capture.
+//
+// Flow:
+//   1. MSA device-code sign-in
+//   2. Xbox Live user auth (RPS) + Win32 device token + XSTS
+//   3. PlayFab LoginWithXbox (TitleId B980A)
+//   4. POST https://vex.minecraftservices.com/login/playfab  -> session JWT
+//   5. POST https://vex.minecraftservices.com/spicewood/codes/claim
 //
 // Usage:
-//   node redeem.js --code ALWAYSFROSTY
-//   node redeem.js --code ALWAYSFROSTY --titleid B980A
+//   node redeem.js --code ALWA-YSFR-OSTY
+//   node redeem.js --code ALWA-YSFR-OSTY --titleid B980A
+//   node redeem.js --logout      forget the cached sign-in
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { exec } = require('child_process');
 
-const DEFAULT_CODE = 'ALWAYSFROSTY';
-const CLIENT_ID = '00000000497C1B94'; // MS app id (from MicrosoftGame.config / exe strings)
+const CLIENT_ID = '00000000497C1B94';
 const SCOPE = 'service::user.auth.xboxlive.com::MBI_SSL';
-const DEFAULT_TITLE_ID = 'B980A'; // PlayFab title id (evidence: real PlayFab title; BedrockOnMacOS refs b980a380.minecraft.playfabapi.com)
-const PLAYFAB_RP = 'http://playfab.xboxlive.com/';
+const DEFAULT_TITLE_ID = 'B980A';
 const VEX = 'https://vex.minecraftservices.com';
-const CLAIM_PATH = '/spicewood/codes/claim';
+const CACHE_PATH = path.join(__dirname, '.msa-cache.json');
+
+const PLAYFAB_RP = 'http://playfab.xboxlive.com/';
+const XBOX_RP = 'http://xboxlive.com';
+const MC_RP = 'rp://api.minecraftservices.com/';
+const XSTS_RPS = [XBOX_RP, PLAYFAB_RP, MC_RP];
+
+const UA = 'Dungeons/UE5-CL-0 (http-eventloop) WinGDK/10.0.26300.1.256.64bit';
+const CLIENT_HEADERS = {
+  'User-Agent': UA,
+  'X-Client-Version': '1.2.2.0',
+  'X-Client-Build-Number': '53772314',
+  'X-Client-Protocol-Version': '12',
+};
 
 function arg(name, def) {
   const i = process.argv.indexOf('--' + name);
@@ -32,90 +49,160 @@ function arg(name, def) {
 function has(name) { return process.argv.includes('--' + name); }
 
 if (has('help') || has('h')) {
-  console.log(`Usage: node redeem.js [--code ALWAYSFROSTY] [--titleid B980A]\n\nSigns in with a Microsoft account (device-code browser flow) and redeems a\nMinecraft Dungeons II cape/code via the VEX service.`);
+  console.log('Usage: node redeem.js [--code CODE] [--titleid B980A] [--logout]');
+  process.exit(0);
+}
+if (has('logout')) {
+  try { fs.unlinkSync(CACHE_PATH); console.log('Signed out (cache removed).'); }
+  catch { console.log('No cached sign-in.'); }
   process.exit(0);
 }
 
-const CODE = arg('code', DEFAULT_CODE);
+const CODE = arg('code', 'ALWA-YSFR-OSTY');
 const TITLE_ID = String(arg('titleid', DEFAULT_TITLE_ID)).toUpperCase();
-const BASE = {
-  msa: 'https://login.live.com',
-  xboxUser: 'https://user.auth.xboxlive.com',
-  xsts: 'https://xsts.auth.xboxlive.com',
-  deviceAuth: 'https://device.auth.xboxlive.com',
-  playfab: 'https://' + TITLE_ID.toLowerCase() + '.playfabapi.com',
-  vex: VEX,
-};
 
 function log(...a) { console.log(...a); }
 function warn(...a) { console.warn(...a); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 async function post(url, opts = {}) {
   const res = await fetch(url, opts);
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch {}
-  return { status: res.status, statusText: res.statusText, headers: res.headers, json, text };
+  return { status: res.status, headers: res.headers, json, text };
 }
 async function postForm(url, form) {
-  const body = new URLSearchParams(form).toString();
-  return post(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' }, body });
+  return post(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+    body: new URLSearchParams(form).toString(),
+  });
 }
 async function postJson(url, body, headers = {}) {
-  return post(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', ...headers }, body: JSON.stringify(body) });
+  return post(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', ...headers },
+    body: JSON.stringify(body),
+  });
 }
-
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-function b64url(buf) { return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function uuidBrace() { return '{' + crypto.randomUUID() + '}'; }
 
-// 1) MSA device code
-async function startMsaLogin() {
-  const res = await postForm(BASE.msa + '/oauth20_connect.srf', {
-    client_id: CLIENT_ID,
-    scope: SCOPE,
-    response_type: 'device_code',
+// ---------------------------------------------------------------- MSA sign-in
+function readCache() {
+  try { return JSON.parse(fs.readFileSync(CACHE_PATH, 'utf8')); } catch { return null; }
+}
+function writeCache(obj) {
+  try { fs.writeFileSync(CACHE_PATH, JSON.stringify(obj)); } catch {}
+}
+
+async function startDeviceCode() {
+  const res = await postForm('https://login.live.com/oauth20_connect.srf', {
+    client_id: CLIENT_ID, scope: SCOPE, response_type: 'device_code',
   });
-  if (!res.json || !res.json.device_code) throw new Error('MSA login start failed: ' + (res.text || JSON.stringify(res.json)));
+  if (!res.json || !res.json.device_code) throw new Error('MSA start failed: ' + res.text);
   return res.json;
 }
 
-async function pollMsa(device_code, initialInterval) {
-  const deadline = Date.now() + 15 * 60 * 1000;
-  let interval = Math.max(1, Number(initialInterval) || 5) * 1000;
+async function pollDeviceCode(started) {
+  const deadline = Date.now() + (Number(started.expires_in) || 900) * 1000;
+  let interval = Math.max(1, Number(started.interval) || 5) * 1000;
   while (Date.now() < deadline) {
     await sleep(interval);
     let res;
     try {
-      res = await postForm(BASE.msa + '/oauth20_token.srf', {
+      res = await postForm('https://login.live.com/oauth20_token.srf', {
         client_id: CLIENT_ID,
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-        device_code,
+        device_code: started.device_code,
       });
     } catch (e) {
-      warn('Transient network error while polling (will retry): ' + (e && e.message ? e.message : e));
+      warn('Network hiccup while waiting, retrying...');
       continue;
     }
     if (res.json && res.json.access_token) return res.json;
     const err = res.json && res.json.error;
     if (err === 'authorization_pending') continue;
     if (err === 'slow_down') { interval += 5000; continue; }
-    if (err === 'expired_token') throw new Error('Device code expired. Run again.');
-    if (err === 'authorization_declined') throw new Error('Login declined.');
-    if (err) throw new Error('MSA token error: ' + err + ' ' + (res.json.error_description || ''));
+    if (err === 'expired_token') {
+      const e = new Error('Sign-in code expired.');
+      e.code = 'EXPIRED';
+      throw e;
+    }
+    if (err === 'authorization_declined') throw new Error('Sign-in declined.');
+    if (err) throw new Error('MSA error: ' + err + ' ' + (res.json.error_description || ''));
   }
-  throw new Error('MSA login timed out');
+  {
+    const e = new Error('Sign-in code expired.');
+    e.code = 'EXPIRED';
+    throw e;
+  }
 }
 
-// 2) Xbox user auth (RPS) + device token + XSTS
+function openBrowser(url) {
+  try {
+    if (process.platform === 'win32') {
+      exec('start "" "' + url.replace(/"/g, '%22') + '"', { windowsHide: true }, () => {});
+    } else if (process.platform === 'darwin') {
+      exec('open "' + url.replace(/"/g, '\\"') + '"', () => {});
+    } else {
+      exec('xdg-open "' + url.replace(/"/g, '\\"') + '"', () => {});
+    }
+  } catch {}
+}
+
+function showSignIn(started, open) {
+  const url = started.verification_uri || 'https://www.microsoft.com/link';
+  log('');
+  log('=== MICROSOFT SIGN-IN REQUIRED ===');
+  log('Open:  ' + url);
+  log('Code:  ' + started.user_code);
+  log('(waiting - this code is valid for about 15 minutes)');
+  if (open) openBrowser(url);
+}
+
+async function getMsa() {
+  const cache = readCache();
+  if (cache && cache.refresh) {
+    const res = await postForm('https://login.live.com/oauth20_token.srf', {
+      client_id: CLIENT_ID, grant_type: 'refresh_token', refresh_token: cache.refresh, scope: SCOPE,
+    });
+    if (res.json && res.json.access_token) {
+      log('Microsoft sign-in restored from cache.');
+      writeCache({ refresh: res.json.refresh_token || cache.refresh });
+      return res.json;
+    }
+    warn('Cached sign-in expired; signing in again.');
+  }
+  // Keep a valid code on screen even if the first one lapses while the user is
+  // away: request a new code and keep polling instead of exiting.
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const started = await startDeviceCode();
+    showSignIn(started, attempt === 0);
+    try {
+      const msa = await pollDeviceCode(started);
+      writeCache({ refresh: msa.refresh_token || '' });
+      log('Signed in.');
+      return msa;
+    } catch (e) {
+      if (e.code === 'EXPIRED') {
+        warn('That code expired; requesting a new one...');
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error('Sign-in did not complete.');
+}
+
+// ------------------------------------------------------------- Xbox / XSTS
 function rpsTicket(access) {
   if (access.startsWith('t=') || access.startsWith('d=')) return access;
   if (access.startsWith('eyJ')) return 'd=' + access;
   return 't=' + access;
 }
-
 async function xboxUser(msaAccess) {
-  const res = await postJson(BASE.xboxUser + '/user/authenticate', {
+  const res = await postJson('https://user.auth.xboxlive.com/user/authenticate', {
     Properties: { AuthMethod: 'RPS', SiteName: 'user.auth.xboxlive.com', RpsTicket: rpsTicket(msaAccess) },
     RelyingParty: 'http://auth.xboxlive.com',
     TokenType: 'JWT',
@@ -123,17 +210,18 @@ async function xboxUser(msaAccess) {
   if (!res.json || !res.json.Token) throw new Error('Xbox user auth failed: ' + res.text);
   return res.json.Token;
 }
-
 function derToRS(der) {
-  // DER: 30 len 02 rlen r 02 slen s
   let off = 0;
   if (der[off++] !== 0x30) throw new Error('bad der');
-  let len = der[off++]; if (len & 0x80) { const n = len & 0x7f; len = 0; for (let i=0;i<n;i++) len = (len<<8)|der[off++]; }
-  if (der[off++] !== 0x02) throw new Error('bad der r tag');
-  let rlen = der[off++]; if (rlen & 0x80) { const n = rlen & 0x7f; rlen = 0; for (let i=0;i<n;i++) rlen = (rlen<<8)|der[off++]; }
+  let len = der[off++];
+  if (len & 0x80) { const n = len & 0x7f; len = 0; for (let i = 0; i < n; i++) len = (len << 8) | der[off++]; }
+  if (der[off++] !== 0x02) throw new Error('bad der r');
+  let rlen = der[off++];
+  if (rlen & 0x80) { const n = rlen & 0x7f; rlen = 0; for (let i = 0; i < n; i++) rlen = (rlen << 8) | der[off++]; }
   let r = der.slice(off, off + rlen); off += rlen;
-  if (der[off++] !== 0x02) throw new Error('bad der s tag');
-  let slen = der[off++]; if (slen & 0x80) { const n = slen & 0x7f; slen = 0; for (let i=0;i<n;i++) slen = (slen<<8)|der[off++]; }
+  if (der[off++] !== 0x02) throw new Error('bad der s');
+  let slen = der[off++];
+  if (slen & 0x80) { const n = slen & 0x7f; slen = 0; for (let i = 0; i < n; i++) slen = (slen << 8) | der[off++]; }
   let s = der.slice(off, off + slen);
   if (r.length === 33 && r[0] === 0) r = r.slice(1);
   if (s.length === 33 && s[0] === 0) s = s.slice(1);
@@ -141,278 +229,303 @@ function derToRS(der) {
   const s32 = Buffer.alloc(32); s.copy(s32, 32 - s.length);
   return { r: r32, s: s32 };
 }
-
 async function deviceToken() {
-  // Win32 proof-of-possession device token (matches xauth.py reference).
   try {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
     const jwk = publicKey.export({ format: 'jwk' });
     const proof = { use: 'sig', alg: 'ES256', kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
     const body = Buffer.from(JSON.stringify({
-      RelyingParty: 'http://auth.xboxlive.com',
-      TokenType: 'JWT',
+      RelyingParty: 'http://auth.xboxlive.com', TokenType: 'JWT',
       Properties: {
-        AuthMethod: 'ProofOfPossession',
-        Id: uuidBrace(),
-        DeviceType: 'Win32',
-        SerialNumber: uuidBrace(),
-        Version: '10.0.19041',
-        ProofKey: proof,
+        AuthMethod: 'ProofOfPossession', Id: uuidBrace(), DeviceType: 'Win32',
+        SerialNumber: uuidBrace(), Version: '10.0.19041', ProofKey: proof,
       },
     }));
-
     const version = Buffer.alloc(4); version.writeUInt32BE(1);
     const epochMs = Date.UTC(1601, 0, 1);
     const filetime = BigInt(Date.now() - epochMs) * 10000n;
     const stamp = Buffer.alloc(8); stamp.writeBigUInt64BE(filetime);
     const signed = Buffer.concat([
-      version, Buffer.from([0x00]),
-      stamp, Buffer.from([0x00]),
-      Buffer.from('POST'), Buffer.from([0x00]),
-      Buffer.from('/device/authenticate'), Buffer.from([0x00]),
-      Buffer.from([0x00]),
-      body.slice(0, 8192), Buffer.from([0x00]),
+      version, Buffer.from([0]), stamp, Buffer.from([0]),
+      Buffer.from('POST'), Buffer.from([0]), Buffer.from('/device/authenticate'), Buffer.from([0]),
+      Buffer.from([0]), body.slice(0, 8192), Buffer.from([0]),
     ]);
-
-    // Sign SHA256(signed) with ECDSA P-256 (equivalent to Python's Prehashed SHA256).
     const derSig = crypto.sign('sha256', signed, { key: privateKey, dsaEncoding: 'der' });
     const { r, s } = derToRS(derSig);
     const signature = Buffer.concat([version, stamp, r, s]).toString('base64');
-
-    const res = await post(BASE.deviceAuth + '/device/authenticate', {
+    const res = await post('https://device.auth.xboxlive.com/device/authenticate', {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'x-xbl-contract-version': '1',
-        'Signature': signature,
+        'Content-Type': 'application/json', 'Accept': 'application/json',
+        'x-xbl-contract-version': '1', 'Signature': signature,
       },
       body,
     });
     if (res.json && res.json.Token) return res.json.Token;
-    warn('Device token request failed (non-fatal): ' + res.text.slice(0, 300));
+    warn('Device token failed (continuing without it): ' + res.text.slice(0, 200));
     return null;
   } catch (e) {
-    warn('Device token error (non-fatal): ' + (e && e.message ? e.message : e));
+    warn('Device token error (continuing): ' + e.message);
     return null;
   }
 }
-
 async function xsts(userToken, relyingParty, deviceTokenValue) {
   const properties = { SandboxId: 'RETAIL', UserTokens: [userToken] };
   if (deviceTokenValue) properties.DeviceToken = deviceTokenValue;
-  const res = await postJson(BASE.xsts + '/xsts/authorize', {
-    Properties: properties,
-    RelyingParty: relyingParty,
-    TokenType: 'JWT',
+  const res = await postJson('https://xsts.auth.xboxlive.com/xsts/authorize', {
+    Properties: properties, RelyingParty: relyingParty, TokenType: 'JWT',
   });
   if (!res.json || !res.json.Token) {
     const xerr = res.json && res.json.XErr;
     const hint = xerr === 2148916233 ? ' (no Xbox profile - create one at xbox.com)' :
-                 xerr === 2148916238 ? ' (child account; needs family/adult consent)' : '';
-    throw new Error('XSTS failed for ' + relyingParty + hint + ': ' + res.text);
+                 xerr === 2148916238 ? ' (child account; needs family consent)' : '';
+    warn('XSTS failed for ' + relyingParty + hint + ': ' + res.text.slice(0, 200));
+    return null;
   }
   return res.json;
 }
-
-function authHeader(xstsDoc) {
-  const claim = xstsDoc.DisplayClaims && xstsDoc.DisplayClaims.xui && xstsDoc.DisplayClaims.xui[0];
-  if (!claim || !claim.uhs) throw new Error('XSTS response missing uhs claim');
-  return 'XBL3.0 x=' + claim.uhs + ';' + xstsDoc.Token;
+function authHeader(doc) {
+  const claim = doc.DisplayClaims && doc.DisplayClaims.xui && doc.DisplayClaims.xui[0];
+  if (!claim || !claim.uhs) throw new Error('XSTS response missing uhs');
+  return 'XBL3.0 x=' + claim.uhs + ';' + doc.Token;
 }
 
-async function main() {
-  log('Minecraft Dungeons II cape/code redeemer');
-  log('Code: ' + CODE);
-  log('PlayFab TitleId: ' + TITLE_ID);
-  log('');
-
-  const started = await startMsaLogin();
-  const verifyUrl = started.verification_uri || started.verification_url || 'https://www.microsoft.com/link';
-  log('=== MICROSOFT SIGN-IN REQUIRED ===');
-  log('Open: ' + verifyUrl);
-  log('Enter code: ' + started.user_code);
-  log('(Waiting for you to complete sign-in in the browser...)');
-  log('');
-  const msa = await pollMsa(started.device_code, started.interval);
-  log('MSA sign-in complete.');
-
-  log('Authenticating with Xbox Live...');
-  const userToken = await xboxUser(msa.access_token);
-  const devToken = await deviceToken();
-  if (devToken) log('Device token OK.');
-  else warn('No device token (continuing without it).');
-
-  const xbox = await xsts(userToken, 'http://xboxlive.com');
-  log('Xbox Live XSTS OK.');
-  let mc = null;
-  try { mc = await xsts(userToken, 'rp://api.minecraftservices.com/'); log('Minecraft RP XSTS OK.'); }
-  catch (e) { warn('Minecraft RP XSTS failed (non-fatal): ' + e.message); }
-  let pfXsts = null;
-  try { pfXsts = await xsts(userToken, PLAYFAB_RP, devToken); log('PlayFab RP XSTS OK.'); }
-  catch (e) { warn('PlayFab RP XSTS failed (will use Xbox Live token): ' + e.message); }
-
-  const xboxHeader = authHeader(xbox);
-  const pfHeader = pfXsts ? authHeader(pfXsts) : xboxHeader;
-
-  log('Logging into PlayFab (TitleId=' + TITLE_ID + ')...');
-  let pf;
-  try {
-    pf = await playfabLogin(pfHeader, TITLE_ID);
-  } catch (e) {
-    warn('PlayFab login with PlayFab RP token failed: ' + e.message);
-    if (pfHeader !== xboxHeader) {
-      log('Retrying PlayFab login with Xbox Live token...');
-      pf = await playfabLogin(xboxHeader, TITLE_ID);
-    } else {
-      throw e;
-    }
-  }
-  log('PlayFab login OK. PlayFabId: ' + (pf.PlayFabId || '(unknown)'));
-
-  // Use entitlement token (from captured token file if available, else from xbox-tokens endpoint)
-  log('Getting entitlement token...');
-  let entToken = null;
-  try {
-    const f = require('fs');
-    const t = f.readFileSync('C:\\Users\\ahena\\Downloads\\game_claim_jwt.txt', 'utf8').trim();
-    if (t) entToken = t;
-  } catch {}
-  if (!entToken) {
-    const entResp = await fetch('https://xbox-tokens.online-fix.me:2053/9P5786PJB9RP', {
-      method: 'GET',
-      headers: {
-        'Accept': '*/*',
-        'CustomDeveloperString': '4c1fb488-8646-57c5-950a-adcd1451b2cc',
-        'Host': 'xbox-tokens.online-fix.me:2053',
-        'ProductIds': '9P5786PJB9RP,9MWC46DG1856,9ND1P202WVVJ,9NL044RH2LJG,9NGBVH72D0TQ',
-      },
-    });
-    if (!entResp.ok) throw new Error('Entitlement token fetch failed: ' + entResp.status);
-    const entText = await entResp.text();
-    let tok = null;
-    try { const j = JSON.parse(entText); tok = j.token || j.accessToken || j.jwt || null; } catch {}
-    if (!tok) tok = entText.trim();
-    if (!tok || tok.split('.').length !== 3) throw new Error('Entitlement response has no token');
-    entToken = tok;
-  }
-  log('Entitlement token OK (length ' + entToken.length + ').');
-
-  log('');
-  log('Redeeming code: ' + CODE);
-  const result = await redeem(entToken, CODE);
-  log('');
-  if (result.ok) {
-    log('SUCCESS: code redeemed (server returned 2xx).');
-  } else {
-    log('DONE (no 2xx response). See responses above.');
-    log('If this shows 401/403, the session/auth was not accepted.');
-    log('If this shows 400/404, the code or request shape may be wrong.');
-    process.exitCode = 1;
-  }
-}
-
-// 3) PlayFab
-async function playfabLogin(xboxHeader, titleId) {
-  const url = 'https://' + titleId.toLowerCase() + '.playfabapi.com/Client/LoginWithXbox';
-  const body = {
+// --------------------------------------------------------------- PlayFab
+async function playfabLogin(xboxHeaderValue) {
+  const res = await postJson('https://' + TITLE_ID.toLowerCase() + '.playfabapi.com/Client/LoginWithXbox', {
     CreateAccount: true,
-    TitleId: titleId,
-    XboxToken: xboxHeader,
+    TitleId: TITLE_ID,
+    XboxToken: xboxHeaderValue,
     InfoRequestParameters: {
       GetCharacterInventories: false, GetCharacterList: false, GetPlayerProfile: true,
       GetPlayerStatistics: false, GetTitleData: false, GetUserAccountInfo: true,
       GetUserData: false, GetUserInventory: false, GetUserReadOnlyData: false,
     },
-  };
-  const res = await postJson(url, body);
-  const data = res.json && res.json.data ? res.json.data : null;
-  if (!data || !data.EntityToken || !data.EntityToken.EntityToken) {
-    throw new Error('PlayFab LoginWithXbox failed (TitleId=' + titleId + '): ' + res.text);
-  }
+  });
+  const data = res.json && res.json.data;
+  if (!data || !data.PlayFabId) throw new Error('PlayFab LoginWithXbox failed: ' + res.text.slice(0, 400));
   return data;
 }
 
-// 4) VEX session
-async function vexLoginJson(bodyObj, extraHeaders) {
-  const res = await post(BASE.vex + '/login/playfab', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      'User-Agent': 'Dungeons/UE5-CL-0 (http-eventloop) WinGDK/10.0.26300.1.256.64bit',
-      'X-Client-Version': '1.2.2.0',
-      'X-Client-Build-Number': '53772314',
-      'X-Client-Protocol-Version': '12',
-      ...(extraHeaders||{})
-    },
-    body: JSON.stringify(bodyObj),
-  });
-  if (res.status < 200 || res.status >= 300) {
-    throw new Error('VEX /login/playfab failed (' + res.status + '): ' + res.text);
-  }
-  // capture SessionCookie or JSON token
-  const setc = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
-  let cookie = null;
-  for (const c of setc) {
-    if (c.startsWith('SessionCookie=')) { cookie = c.split(';')[0].slice('SessionCookie='.length); break; }
-  }
-  if (!cookie) {
-    const raw = res.headers.get('set-cookie') || '';
-    const m = raw.match(/SessionCookie=([^;]+)/);
-    if (m) cookie = m[1];
-  }
-  let token = null;
-  try { const j = JSON.parse(res.text); token = j.sessionToken || j.token || j.accessToken || j.authorization || null; } catch {}
-  if (cookie) return { cookie, token, raw: res.text };
-  if (token) return { cookie: null, token, raw: res.text };
-  throw new Error('VEX login succeeded but no SessionCookie/token was returned. Body: ' + res.text);
+// ------------------------------------------------------------------ VEX
+const CAPTURED_PLATFORM_X5T = 'g7xejvS_4g9sMuo_-wUxT94sGhw';
+
+function jweHeaderX5t(token) {
+  try {
+    const body = token.includes(';') ? token.split(';', 2)[1] : token;
+    const head = body.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    const h = JSON.parse(Buffer.from(head, 'base64').toString('utf8'));
+    return h.x5t || null;
+  } catch { return null; }
 }
 
-// 5) Redeem
-async function redeemOnce(sessionCookie, bodyObj, asForm, vexToken) {
-  const url = BASE.vex + '/spicewood/codes/claim';
+const JWT_RE = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/;
+
+function findJwt(value, depth = 0) {
+  if (depth > 6 || value == null) return null;
+  if (typeof value === 'string') {
+    if (value.split('.').length === 3 && value.startsWith('eyJ')) return value;
+    const m = value.match(JWT_RE);
+    return m ? m[0] : null;
+  }
+  if (Array.isArray(value)) {
+    for (const v of value) { const r = findJwt(v, depth + 1); if (r) return r; }
+    return null;
+  }
+  if (typeof value === 'object') {
+    for (const v of Object.values(value)) { const r = findJwt(v, depth + 1); if (r) return r; }
+  }
+  return null;
+}
+
+const TOKEN_KEYS = /^(sessionToken|session_token|token|accessToken|access_token|jwt|authorization|session)$/i;
+
+function findByKey(value, depth = 0) {
+  if (depth > 6 || value == null || typeof value !== 'object') return null;
+  if (!Array.isArray(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (TOKEN_KEYS.test(k) && typeof v === 'string') {
+        const m = v.match(JWT_RE);
+        if (m) return m[0];
+      }
+    }
+  }
+  const children = Array.isArray(value) ? value : Object.values(value);
+  for (const v of children) {
+    const r = findByKey(v, depth + 1);
+    if (r) return r;
+  }
+  return null;
+}
+
+function extractSessionToken(res) {
+  const out = { bearer: null, cookie: null, cookies: [] };
+  const setCookie = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  const rawCookie = res.headers.get('set-cookie') || '';
+  const allCookies = setCookie.length ? setCookie : (rawCookie ? [rawCookie] : []);
+  for (const c of allCookies) {
+    const s = String(c);
+    const m = s.match(/^\s*([^=;]+)=([^;]*)/);
+    if (m) out.cookies.push(m[1] + '=' + m[2]);
+  }
+  const sessionCookie = out.cookies.find(c => /^sessioncookie=/i.test(c));
+  if (sessionCookie) out.cookie = sessionCookie.split('=').slice(1).join('=');
+
+  if (res.json) out.bearer = findByKey(res.json) || findJwt(res.json);
+  if (!out.bearer && res.text) {
+    const m = res.text.match(JWT_RE);
+    if (m) out.bearer = m[0];
+  }
+  if (!out.bearer) {
+    for (const [k, v] of res.headers) {
+      if (k.toLowerCase() === 'set-cookie') continue;
+      const m = String(v).match(JWT_RE);
+      if (m) { out.bearer = m[0]; break; }
+    }
+  }
+  return out;
+}
+
+async function tryVexLogin(label, body) {
+  const res = await post(VEX + '/login/playfab', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', ...CLIENT_HEADERS },
+    body: JSON.stringify(body),
+  });
+  const tok = extractSessionToken(res);
+  const ok = res.status >= 200 && res.status < 400 && (tok.bearer || tok.cookies.length > 0);
+  log(`  [${label}] HTTP ${res.status}${ok ? '  <-- accepted' : ''}`);
+  if (!ok) {
+    if (res.text) log('      ' + res.text.replace(/\s+/g, ' ').slice(0, 300));
+    if (tok.cookies.length) log('      cookies: ' + tok.cookies.map(c => c.split('=')[0]).join(', '));
+  }
+  return { res, tok, ok };
+}
+
+async function vexLogin(candidates) {
+  for (const c of candidates) {
+    const r = await tryVexLogin(c.label, c.body);
+    if (r.ok) return r;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- Claim
+async function claimOnce(sessionToken, cookieHeader, code) {
   const headers = {
     'Content-Type': 'application/json',
     'Accept-Encoding': 'gzip',
-    'Authorization': 'Bearer ' + vexToken,
-    'User-Agent': 'Dungeons/UE5-CL-0 (http-eventloop) WinGDK/10.0.26300.1.256.64bit',
-    'X-Client-Version': '1.2.2.0',
-    'X-Client-Build-Number': '53772314',
-    'X-Client-Protocol-Version': '12',
+    ...CLIENT_HEADERS,
   };
-  let body;
-  if (asForm) {
-    headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    body = new URLSearchParams(bodyObj).toString();
-  } else {
-    body = JSON.stringify(bodyObj);
-  }
-  return post(url, { method: 'POST', headers, body });
+  if (sessionToken) headers['Authorization'] = 'Bearer ' + sessionToken;
+  if (cookieHeader) headers['Cookie'] = cookieHeader;
+  return post(VEX + '/spicewood/codes/claim', {
+    method: 'POST', headers, body: JSON.stringify({ redeemCode: { code } }),
+  });
 }
 
-async function redeem(vexToken, code) {
-  // Exact captured claim body: {"redeemCode":{"code":"<CODE>"}}
-  const attempts = [
-    { body: { redeemCode: { code: code } }, form: false },
-  ];
+async function claim(sessionToken, cookieHeader, code) {
+  const variants = [];
+  if (sessionToken) variants.push({ token: sessionToken, cookie: null, what: 'Bearer' });
+  if (cookieHeader) variants.push({ token: null, cookie: cookieHeader, what: 'Cookie' });
+  if (sessionToken && cookieHeader) variants.push({ token: sessionToken, cookie: cookieHeader, what: 'Bearer+Cookie' });
   let last = null;
-  for (const a of attempts) {
-    const res = await redeemOnce(null, a.body, a.form, vexToken);
+  for (const v of variants) {
+    const res = await claimOnce(v.token, v.cookie, code);
     last = res;
-    log(`  claim attempt ${a.form ? 'form' : 'json'} ${JSON.stringify(a.body)} => HTTP ${res.status}`);
-    if (res.text) log('  ' + res.text.slice(0, 1000));
-    if (res.status >= 200 && res.status < 300) return { ok: true, res };
+    log(`  claim (${v.what}) => HTTP ${res.status}`);
+    if (res.text) log('    ' + res.text.replace(/\s+/g, ' ').slice(0, 500));
+    if (res.status >= 200 && res.status < 300) return { ok: true, res, what: v.what };
+    // 409 = already redeemed: the request authenticated fine.
+    if (res.status === 409) return { ok: false, already: true, res, what: v.what };
   }
   return { ok: false, res: last };
+}
+
+// ---------------------------------------------------------------- main
+async function main() {
+  log('Titan-Redeemer-5000');
+  log('Code: ' + CODE);
+  log('PlayFab TitleId: ' + TITLE_ID);
+
+  const msa = await getMsa();
+  const userToken = await xboxUser(msa.access_token);
+  const devToken = await deviceToken();
+
+  log('');
+  log('Authenticating with Xbox Live...');
+  const docs = {};
+  for (const rp of XSTS_RPS) {
+    const doc = await xsts(userToken, rp, devToken);
+    if (doc) docs[rp] = doc;
+  }
+  const xboxDoc = docs[XBOX_RP];
+  if (!xboxDoc) throw new Error('Xbox Live XSTS failed (no profile / consent?).');
+  const claimInfo = xboxDoc.DisplayClaims.xui[0];
+  const gamertag = claimInfo.gtg || 'Player';
+  log('Signed in as ' + gamertag + ' (xuid ' + claimInfo.xid + ').');
+
+  // Show which RP matches the captured game token.
+  for (const rp of Object.keys(docs)) {
+    const x5t = jweHeaderX5t(docs[rp].Token);
+    log('  XSTS ' + rp + ' x5t=' + x5t + (x5t === CAPTURED_PLATFORM_X5T ? '  <-- matches game' : ''));
+  }
+
+  log('');
+  log('Logging into PlayFab...');
+  const pf = await playfabLogin(authHeader(xboxDoc));
+  const ticket = pf.SessionTicket || '';
+  log('PlayFabId: ' + pf.PlayFabId + '  SessionTicket length ' + ticket.length);
+  if (ticket) log('  ticket prefix: ' + JSON.stringify(ticket.slice(0, 64)));
+
+  // Candidate platformToken / playfabToken combinations, most likely first.
+  const candidates = [];
+  const rpOrder = [PLAYFAB_RP, XBOX_RP, MC_RP].filter(rp => docs[rp]);
+  const names = [...new Set([
+    gamertag,
+    pf.PlayerProfile && pf.PlayerProfile.DisplayName,
+  ].filter(Boolean))];
+  const entityToken = pf.EntityToken && pf.EntityToken.EntityToken;
+  for (const name of names) {
+    for (const rp of rpOrder) {
+      const pt = authHeader(docs[rp]);
+      const tag = rp.replace(/[^a-z]/gi, '').slice(0, 8);
+      if (ticket) {
+        candidates.push({ label: tag + ' ticket', body: { platformToken: pt, platform: 'PC_LAUNCHER', playfabToken: ticket, platformName: name } });
+      }
+      if (entityToken) {
+        candidates.push({ label: tag + ' entity', body: { platformToken: pt, platform: 'PC_LAUNCHER', playfabToken: entityToken, platformName: name } });
+      }
+    }
+  }
+
+  log('');
+  log('Requesting VEX session token...');
+  const vex = await vexLogin(candidates);
+  if (!vex) {
+    throw new Error('VEX login was rejected for every token combination.');
+  }
+  log('VEX session obtained (' + (vex.tok.bearer ? 'Bearer JWT ' + vex.tok.bearer.length + ' chars' : 'cookies: ' + vex.tok.cookies.map(c => c.split('=')[0]).join(', ')) + ').');
+
+  log('');
+  log('Redeeming code: ' + CODE);
+  const cookieHeader = vex.tok.cookies.length ? vex.tok.cookies.join('; ') : null;
+  const result = await claim(vex.tok.bearer, cookieHeader, CODE);
+  log('');
+  if (result.ok) {
+    log('SUCCESS: code redeemed.');
+  } else if (result.already) {
+    log('This code has already been redeemed (409).');
+  } else {
+    log('DONE (no success response). See above.');
+    process.exitCode = 1;
+  }
 }
 
 main().catch((e) => {
   console.error('');
   console.error('ERROR: ' + (e && e.message ? e.message : String(e)));
   if (e && e.cause) console.error('Cause: ' + (e.cause.message || String(e.cause)));
-  if (e && e.stack) console.error(e.stack);
   process.exit(1);
 });
-
-

@@ -6,7 +6,7 @@
   "type": "commonjs",
   "main": "redeem.js",
   "scripts": {
-    "redeem": "node redeem.js --code ALWAYSFROSTY"
+    "redeem": "node redeem.js"
   },
   "engines": {
     "node": ">=18"
