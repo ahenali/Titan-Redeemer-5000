@@ -7,13 +7,13 @@
 // Flow:
 //   1. MSA device-code sign-in
 //   2. Xbox Live user auth (RPS) + Win32 device token + XSTS
-//   3. PlayFab LoginWithXbox (TitleId B980A)
+//   3. PlayFab LoginWithXbox (TitleId 83156)
 //   4. POST https://vex.minecraftservices.com/login/playfab  -> session JWT
 //   5. POST https://vex.minecraftservices.com/spicewood/codes/claim
 //
 // Usage:
 //   node redeem.js --code ALWA-YSFR-OSTY
-//   node redeem.js --code ALWA-YSFR-OSTY --titleid B980A
+//   node redeem.js --code ALWA-YSFR-OSTY --titleid 83156
 //   node redeem.js --logout      forget the cached sign-in
 const crypto = require('crypto');
 const fs = require('fs');
@@ -22,7 +22,7 @@ const { exec } = require('child_process');
 
 const CLIENT_ID = '00000000497C1B94';
 const SCOPE = 'service::user.auth.xboxlive.com::MBI_SSL';
-const DEFAULT_TITLE_ID = 'B980A';
+const DEFAULT_TITLE_ID = '83156';
 const VEX = 'https://vex.minecraftservices.com';
 const CACHE_PATH = path.join(__dirname, '.msa-cache.json');
 
@@ -49,7 +49,7 @@ function arg(name, def) {
 function has(name) { return process.argv.includes('--' + name); }
 
 if (has('help') || has('h')) {
-  console.log('Usage: node redeem.js [--code CODE] [--titleid B980A] [--logout]');
+  console.log('Usage: node redeem.js --code CODE [--titleid 83156] [--logout]');
   process.exit(0);
 }
 if (has('logout')) {
@@ -58,7 +58,11 @@ if (has('logout')) {
   process.exit(0);
 }
 
-const CODE = arg('code', 'ALWA-YSFR-OSTY');
+const CODE = arg('code', null);
+if (!CODE) {
+  console.error('Missing --code. Example: node redeem.js --code ALWA-YSFR-OSTY');
+  process.exit(2);
+}
 const TITLE_ID = String(arg('titleid', DEFAULT_TITLE_ID)).toUpperCase();
 
 function log(...a) { console.log(...a); }
@@ -308,7 +312,7 @@ async function playfabLogin(xboxHeaderValue) {
 }
 
 // ------------------------------------------------------------------ VEX
-const CAPTURED_PLATFORM_X5T = 'g7xejvS_4g9sMuo_-wUxT94sGhw';
+const CAPTURED_PLATFORM_X5T = 'g7xejuS_4g9sMuo_-wUxT94sGjw';
 
 function jweHeaderX5t(token) {
   try {
@@ -474,14 +478,16 @@ async function main() {
 
   log('');
   log('Logging into PlayFab...');
-  const pf = await playfabLogin(authHeader(xboxDoc));
+  const pfDoc = docs[PLAYFAB_RP] || xboxDoc;
+  log('  using XSTS RP: ' + (docs[PLAYFAB_RP] ? PLAYFAB_RP : XBOX_RP));
+  const pf = await playfabLogin(authHeader(pfDoc));
   const ticket = pf.SessionTicket || '';
   log('PlayFabId: ' + pf.PlayFabId + '  SessionTicket length ' + ticket.length);
   if (ticket) log('  ticket prefix: ' + JSON.stringify(ticket.slice(0, 64)));
 
   // Candidate platformToken / playfabToken combinations, most likely first.
   const candidates = [];
-  const rpOrder = [PLAYFAB_RP, XBOX_RP, MC_RP].filter(rp => docs[rp]);
+  const rpOrder = [MC_RP, PLAYFAB_RP, XBOX_RP].filter(rp => docs[rp]);
   const names = [...new Set([
     gamertag,
     pf.PlayerProfile && pf.PlayerProfile.DisplayName,
