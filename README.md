@@ -10,8 +10,9 @@ no manual token capture.
 node redeem.js --code ALWA-YSFR-OSTY
 ```
 
-Follow the device-code prompt in the browser. Requirements: Node 18+ and a
-Microsoft account with an Xbox profile (free to create at xbox.com).
+The tool opens the Microsoft sign-in page and shows a one-time code (it requests
+a fresh code if one lapses). Requirements: Node 18+ and a Microsoft account with
+an Xbox profile (free to create at xbox.com).
 
 The sign-in is cached in `.msa-cache.json` so later runs skip the browser.
 Use `node redeem.js --logout` to forget it.
