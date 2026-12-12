@@ -1,15 +1,15 @@
 # Titan Redeemer 5000
 
-Redeems Minecraft Dungeons II cape codes on a Microsoft account. It signs in,
-obtains the VEX session token, and submits the claim — no game launch and no
-manual token capture.
+Standalone Windows app that redeems Minecraft Dungeons II cape codes on a Microsoft account. It performs the entire flow itself: Microsoft sign-in, Xbox Live / PlayFab / VEX session acquisition, and the code claim. No game launch and no manual token capture.
+
+> **Disclaimer:** Educational project. Not affiliated with, endorsed by, or sponsored by Mojang or Microsoft.
 
 ## Desktop app (Windows)
 
 Download **TitanRedeemer5000.exe** from the [Releases](https://github.com/ahenali/Titan-Redeemer-5000/releases/latest) page.
 
 1. Open `TitanRedeemer5000.exe`.
-2. Enter a cape code.
+2. Enter a cape code (the test code `ALWA-YSFR-OSTY` is pre-filled).
 3. Click **Redeem** and sign in with the Microsoft account in the browser window that opens.
 
 No install required. The sign-in is saved on this PC until you click **Sign out**.
@@ -25,14 +25,12 @@ Requires Node 18+. The sign-in is cached in `.msa-cache.json`; use
 
 ## Flow
 
-1. Microsoft device-code sign-in (OAuth)
-2. Xbox Live user auth (RPS) + Win32 device token + XSTS
-3. PlayFab `LoginWithXbox` (TitleId `83156`) → PlayFabId + SessionTicket
-4. `POST https://vex.minecraftservices.com/login/playfab` → VEX session JWT
-5. `POST https://vex.minecraftservices.com/spicewood/codes/claim`
-   with `Authorization: Bearer <session>` and `{"redeemCode":{"code":"<CODE>"}}`
-
-A `409` response means the code was already redeemed.
+1. Microsoft device-code sign-in (OAuth).
+2. Xbox Live user auth (RPS) + Win32 device token + XSTS.
+3. PlayFab `LoginWithXbox` (TitleId `83156`) → PlayFabId + SessionTicket.
+4. `POST https://vex.minecraftservices.com/login/playfab` → VEX session JWT.
+5. `POST https://vex.minecraftservices.com/spicewood/codes/claim` with
+   `Authorization: Bearer <session>` and `{"redeemCode":{"code":"<CODE>"}}`.
 
 ## Notes
 
