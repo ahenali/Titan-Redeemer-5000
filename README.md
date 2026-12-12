@@ -6,14 +6,13 @@ manual token capture.
 
 ## Desktop app (Windows)
 
-`dist/TitanRedeemer5000.exe` is a standalone Windows app (no Node/Python install
-needed).
+Download **TitanRedeemer5000.exe** from the [Releases](https://github.com/ahenali/Titan-Redeemer-5000/releases/latest) page.
 
 1. Open `TitanRedeemer5000.exe`.
 2. Enter a cape code.
 3. Click **Redeem** and sign in with the Microsoft account in the browser window that opens.
 
-The sign-in is saved on this PC until you click **Sign out**.
+No install required. The sign-in is saved on this PC until you click **Sign out**.
 
 ## Command-line (Node.js)
 
