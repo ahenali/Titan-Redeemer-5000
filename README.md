@@ -1,21 +1,28 @@
-# Titan-Redeemer-5000
+# Titan Redeemer 5000
 
-Standalone Node.js tool that redeems Minecraft Dungeons II cape/code codes with a
-Microsoft account. It obtains the VEX session token itself — no game launch and
-no manual token capture.
+Redeems Minecraft Dungeons II cape codes on a Microsoft account. It signs in,
+obtains the VEX session token, and submits the claim — no game launch and no
+manual token capture.
 
-## Usage
+## Desktop app (Windows)
+
+`dist/TitanRedeemer5000.exe` is a standalone Windows app (no Node/Python install
+needed).
+
+1. Open `TitanRedeemer5000.exe`.
+2. Enter a cape code.
+3. Click **Redeem** and sign in with the Microsoft account in the browser window that opens.
+
+The sign-in is saved on this PC until you click **Sign out**.
+
+## Command-line (Node.js)
 
 ```powershell
 node redeem.js --code ALWA-YSFR-OSTY
 ```
 
-The tool opens the Microsoft sign-in page and shows a one-time code (it requests
-a fresh code if one lapses). Requirements: Node 18+ and a Microsoft account with
-an Xbox profile (free to create at xbox.com).
-
-The sign-in is cached in `.msa-cache.json` so later runs skip the browser.
-Use `node redeem.js --logout` to forget it.
+Requires Node 18+. The sign-in is cached in `.msa-cache.json`; use
+`node redeem.js --logout` to forget it.
 
 ## Flow
 

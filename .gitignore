@@ -1,2 +1,5 @@
 node_modules/
 .msa-cache.json
+build/
+__pycache__/
+*.pyc
